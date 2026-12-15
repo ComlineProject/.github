@@ -331,7 +331,7 @@ jobs:
             echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $header"
           } >> "$GITHUB_ENV"
       - name: Publish to the reports branch
-        uses: Kinflou/langsframew/.github/actions/publish-report@c0e224284c3aea8d18e05d2cc19ab9aacd58c6bc # v0.1.0
+        uses: Kinflou/langsframew/.github/actions/publish-report@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
         with:
           reports: ${{ inputs.report-path }}
           readme: ${{ inputs.reports-readme }}

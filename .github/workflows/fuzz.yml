@@ -4,14 +4,16 @@ name: Fuzz
 #
 # - On a pull request each target runs for `pr-duration` seconds, seeded from
 #   the repository (`<fuzz-dir>/seed-corpus.sh`, if there is one).
-# - On any other run (the nightly schedule, a manual run) each target runs for
-#   `duration` seconds on every core of the runner (libFuzzer's fork mode),
-#   from a corpus cached between runs, and a failure opens an issue (one per
-#   target while one is open) instead of blocking anyone's pull request.
-# - Every run combines the per-target results into a report with the
-#   Observatory's `report-fuzz` action, as an artifact and in the job summary;
-#   with `publish`, a run on the default branch also commits it to the
-#   `reports` branch (other runs do a dry run of that).
+# - On any other run (a push, the nightly schedule, a manual run) each target
+#   runs for `duration` seconds on every core of the runner (libFuzzer's fork
+#   mode), from a corpus cached between runs, and a failure opens an issue (one
+#   per target while one is open) instead of blocking anyone's pull request.
+# - Every run combines the per-target results into a report with langsframew's
+#   `report-fuzz` action, as an artifact and in the job summary; with
+#   `publish`, a push or manual run on the default branch also commits it to
+#   the `reports` branch, a pull request or another branch does a dry run of
+#   that, and a scheduled run neither: a report is a version of the code it
+#   measured, and a nightly run of the same commit isn't one.
 #
 # The image (`image`) has the nightly toolchain, cargo-fuzz, bash, git, gh and
 # python3 already: nothing is installed here. Steps in a container default to
@@ -82,7 +84,7 @@ on:
         type: string
         default: ''
       publish:
-        description: Publish the report to the `reports` branch on a run of the default branch (not a pull request).
+        description: Publish the report to the `reports` branch on a push or manual run of the default branch.
         type: boolean
         default: false
       default-branch:
@@ -341,7 +343,7 @@ jobs:
   publish:
     name: publish fuzz report
     needs: report
-    if: ${{ !cancelled() && needs.report.result == 'success' && inputs.publish && github.ref == format('refs/heads/{0}', inputs.default-branch) && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.report.result == 'success' && inputs.publish && github.ref == format('refs/heads/{0}', inputs.default-branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

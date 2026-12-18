@@ -50,8 +50,8 @@ these workflows.
 
 ### rust-ci.yml
 
-Builds and tests a Cargo project: a toolchain matrix on `ubuntu-24.04`, stable
-on `ubuntu-24.04-arm`, `macos-15` and `windows-2025`, and stable on
+Builds and tests a Cargo project: a toolchain matrix on `ubuntu-24.04` (stable
+unless the caller says otherwise), stable on `ubuntu-24.04-arm`, `macos-15` and `windows-2025`, and stable on
 `ubuntu-26.04` as a canary that may fail without failing the run. Toolchains
 are installed with `dtolnay/rust-toolchain` and exported as `RUSTUP_TOOLCHAIN`,
 so they win over a `rust-toolchain.toml`. Jobs that are special to one
@@ -62,7 +62,8 @@ on the last two).
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `toolchains` | string (JSON) | `["stable","beta","nightly"]` | Toolchains of the matrix job. |
+| `toolchains` | string (JSON) | `["stable"]` | Toolchains of the matrix job. |
+| `report-failures` | boolean | `false` | Open an issue when a toolchain run fails, or comment on the open one titled `Scheduled toolchain tests failed`. The caller's job grants `issues: write`. |
 | `features` | string | empty | Features for one more `cargo test --features` run; empty for none. |
 | `features-package` | string | empty | `-p <package>` for that run; empty for the root package. |
 | `build-args` | string | empty | Extra arguments for every `cargo build` (e.g. `--locked`). |
@@ -88,6 +89,36 @@ jobs:
   ci:
     uses: ComlineProject/.github/.github/workflows/rust-ci.yml@<sha>
     with:
+      features: tokio
+      features-package: comline-runtime
+      test-args: --locked
+```
+
+Beta and nightly are tested on a schedule, not on pull requests, so a compiler
+change can't block one. Only the stable checks are required; a failure on
+beta or nightly opens an issue instead. Schedules only run in the repository
+that declares them, so each repository has a caller of its own, with the same
+build and test inputs as its CI call:
+
+```yaml
+name: Toolchains
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  toolchains:
+    permissions:
+      contents: read
+      issues: write
+    uses: ComlineProject/.github/.github/workflows/rust-ci.yml@<sha>
+    with:
+      toolchains: '["beta","nightly"]'
+      cross-platform: false
+      canary: false
+      report-failures: true
       features: tokio
       features-package: comline-runtime
       test-args: --locked

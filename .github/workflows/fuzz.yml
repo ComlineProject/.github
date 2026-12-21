@@ -209,7 +209,7 @@ jobs:
       # Before minimizing, which adds its own files next to the finding.
       - name: Record the run
         if: always() && steps.build.outcome == 'success'
-        uses: Kinflou/langsframew/.github/actions/report-fuzz@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+        uses: Kinflou/langsframew/.github/actions/report-fuzz@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           mode: target
           name: ${{ matrix.target }}
@@ -301,7 +301,7 @@ jobs:
           pattern: fuzz-stats-*
           path: ${{ runner.temp }}/stats
       - name: Report
-        uses: Kinflou/langsframew/.github/actions/report-fuzz@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+        uses: Kinflou/langsframew/.github/actions/report-fuzz@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           mode: combine
           subject: ${{ inputs.report-subject }}
@@ -334,7 +334,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Publish (dry run)
         if: inputs.publish && (github.ref != format('refs/heads/{0}', inputs.default-branch) || github.event_name == 'pull_request')
-        uses: Kinflou/langsframew/.github/actions/publish-report@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+        uses: Kinflou/langsframew/.github/actions/publish-report@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           reports: ${{ inputs.report-path }}
           readme: ${{ inputs.reports-readme }}
@@ -377,7 +377,7 @@ jobs:
             echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $header"
           } >> "$GITHUB_ENV"
       - name: Publish to the reports branch
-        uses: Kinflou/langsframew/.github/actions/publish-report@5cf2fc511fdbead4f7066ec6d2aebf28f0b51c00 # v0.3.1
+        uses: Kinflou/langsframew/.github/actions/publish-report@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
         with:
           reports: ${{ runner.temp }}/report/${{ steps.artifact.outputs.name }}
           readme: ${{ inputs.reports-readme }}

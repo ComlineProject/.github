@@ -51,20 +51,22 @@ these workflows.
 ### rust-ci.yml
 
 Builds and tests a Cargo project: a toolchain matrix on `ubuntu-24.04` (stable
-unless the caller says otherwise), stable on `ubuntu-24.04-arm`, `macos-15` and
-`windows-2025`, and stable on `ubuntu-26.04` as a canary that may fail without
-failing the run. Toolchains are installed with `dtolnay/rust-toolchain` and exported as `RUSTUP_TOOLCHAIN`,
-so they win over a `rust-toolchain.toml`. Jobs that are special to one
+unless the caller says otherwise), stable on `ubuntu-24.04-arm`,
+`macos-15-intel` and `windows-2025`, and stable on `ubuntu-26.04` as a canary
+that may fail without failing the run. Toolchains are installed with
+`dtolnay/rust-toolchain` and exported as `RUSTUP_TOOLCHAIN`, so they win over a
+`rust-toolchain.toml`. Jobs that are special to one
 repository (other targets, generated-file checks, harnesses) stay in its own
 workflow, next to the call. Every job's first step is `step-security/harden-runner`
 in audit mode (it supports Linux, macOS and Windows hosted runners; audit only
 on the last two).
 
-Except on the default branch, `macos-15-intel` stands in for `macos-15`: an Intel
-Mac instead of Apple silicon. GitHub has too few Apple silicon Macs for now, and
-cancels a job that doesn't get one in time, which would hold up a pull request
-that needs the check. The names differ, so a branch rule has to require
-`test (macos-15-intel)`: no pull request reports `test (macos-15)`.
+The Mac is an Intel one. GitHub has too few Apple silicon Macs for now: it
+cancels a job that doesn't get one in time, and until then that job takes one of
+the five places the organization has for Macs. The default branch uses the Intel
+Mac as well, so a pull request can start from its cached build.
+[`toolchains.yml`](#toolchainsyml) tests Apple silicon on a schedule. GitHub keeps
+the Intel Macs until August 2027.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -75,6 +77,7 @@ that needs the check. The names differ, so a branch rule has to require
 | `test-args` | string | empty | Extra arguments for every `cargo test` (e.g. `--locked`). |
 | `targets` | string | empty | Comma-separated extra rustup targets to install. |
 | `cross-platform` | boolean | `true` | Run the other-OS jobs. |
+| `platforms` | string (JSON) | `["ubuntu-24.04-arm","macos-15-intel","windows-2025"]` | Their runners. |
 | `canary` | boolean | `true` | Run the `ubuntu-26.04` canary job. |
 | `working-directory` | string | `.` | Where the Cargo workspace is. |
 | `extra-setup` | string | empty | A bash script run in every job before the build. |
@@ -101,10 +104,11 @@ jobs:
 
 ### toolchains.yml
 
-Builds and tests a Cargo project on beta and nightly, on a schedule rather than
-on pull requests, so a compiler change can't block one. It runs `rust-ci.yml`'s
-toolchain matrix. When that fails, it opens an issue titled
-`Scheduled toolchain tests failed`, or comments on the one that is already open.
+Builds and tests a Cargo project on beta and nightly, and on Apple silicon, on a
+schedule rather than on pull requests: neither a compiler change nor a missing
+Mac can block one. It runs `rust-ci.yml`'s two matrices. When a job fails, it
+opens an issue titled `Scheduled tests failed`, or comments on the one that is
+already open. A job GitHub had no Mac for turns the run red but isn't reported.
 
 Schedules only run in the repository that declares them, so each repository has
 a caller of its own, with the same build and test inputs as its CI call:
@@ -129,9 +133,10 @@ jobs:
       test-args: --locked
 ```
 
-The inputs are `toolchains` (`["beta","nightly"]` by default) and these of
-`rust-ci.yml`'s: `features`, `features-package`, `build-args`, `test-args`,
-`targets`, `working-directory` and `extra-setup`.
+The inputs are `toolchains` (`["beta","nightly"]` by default), `platforms`
+(`["macos-15"]` by default) and these of `rust-ci.yml`'s: `features`,
+`features-package`, `build-args`, `test-args`, `targets`, `working-directory`
+and `extra-setup`.
 
 It is a workflow of its own because opening an issue takes `issues: write`.
 GitHub doesn't start a run when a called workflow asks for more than its caller

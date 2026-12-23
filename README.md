@@ -6,8 +6,7 @@ Organization-wide defaults and shared CI for the ComlineProject repositories.
   repository that has none of its own.
 - [`renovate-config.json`](renovate-config.json): the shared Renovate preset.
 - [`.github/workflows/`](.github/workflows): reusable workflows
-  ([`rust-ci.yml`](#rust-ciyml), [`bench.yml`](#benchyml),
-  [`fuzz.yml`](#fuzzyml)).
+  ([`rust-ci.yml`](#rust-ciyml), [`fuzz.yml`](#fuzzyml)).
 
 ## Renovate
 
@@ -28,7 +27,7 @@ and npm dependencies in one each, updating the lockfile only. Vulnerability
 alerts are on and labelled `security`. Git dependencies in `Cargo.toml` (the
 cross-repo `rev =` pins) are not updated: bump them by hand.
 
-A workflow that passes the CI image to `bench.yml` or `fuzz.yml` as
+A workflow that passes the CI image to `fuzz.yml` as
 `image: ghcr.io/comlineproject/ci-rust:<tag>@sha256:<digest>` is found by the
 preset's regex manager, so its digest is bumped too.
 
@@ -59,6 +58,12 @@ repository (other targets, generated-file checks, harnesses) stay in its own
 workflow, next to the call. Every job's first step is `step-security/harden-runner`
 in audit mode (it supports Linux, macOS and Windows hosted runners; audit only
 on the last two).
+
+On a pull request, `macos-15-intel` stands in for `macos-15`: an Intel Mac
+instead of Apple silicon. GitHub has too few Apple silicon Macs for now, and
+cancels a job that doesn't get one in time, which would hold up a pull request
+that needs the check. The names differ, so a branch rule has to require
+`test (macos-15-intel)`: no pull request reports `test (macos-15)`.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -126,60 +131,8 @@ jobs:
 
 ### bench.yml
 
-The instruction-count gate (iai-callgrind). On a pull request it benches the
-base and then the head in one job, on one machine, and fails when a benchmark's
-count grows by more than `limit-percent` percent unless the repository's ledger
-accepts it. The job runs in the CI image, so nothing is installed: the image
-needs the toolchain, valgrind, `iai-callgrind-runner`, bash, git and python3.
-The repository keeps its own report script and ledger; the script is called as
-before: `--targets` lists `<package> <bench>` per line, and the gate passes
-`--home --commit --toolchain --limit --pr --base-home --ledger --base-ledger
---report --markdown` (plus `--criterion` and `--run` with `wall-time-command`).
-
-Run it from a plain `pull_request` trigger, never `pull_request_target`: a
-fork's pull request then has a read-only token and no secrets. The gate job asks
-for `contents: read` and nothing else.
-
-With `publish`, a push also benches the head and commits the report to the
-`reports` branch with the Observatory's `publish-report` action. The caller's
-job then needs `permissions: contents: write`; only the publish job uses it, and
-never on a pull request.
-
-| Input | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `image` | string | required | The CI image, with its digest. |
-| `ledger` | string | required | The ledger of accepted regressions, from the repository root. |
-| `report-path` | string | required | Where the script writes the report, from the repository root. Its file name is the artifact's name. |
-| `bench-command` | string | `cargo bench` | Run as `<bench-command> -p <package> --bench <bench> -- <iai args>`. |
-| `working-directory` | string | `.` | Where the Cargo workspace is. |
-| `container-options` | string | `--security-opt seccomp=unconfined` | Docker options of the job's container. iai-callgrind's runner calls `setarch -R`, which Docker's default seccomp profile refuses. |
-| `report-script` | string | `.github/scripts/bench-report.py` | The report script, from the repository root. |
-| `limit-percent` | string | `1` | The most a count may grow, in percent. |
-| `wall-time-command` | string | empty | A Criterion run on the head, not gated. |
-| `publish` | boolean | `false` | Add the publish job (not on a pull request). |
-| `default-branch` | string | `main` | The branch published from; a run from another one does a dry run. |
-| `reports-readme` | string | `.github/reports-branch.md` | The reports branch's README. |
-
-```yaml
-name: Benchmarks
-on:
-  pull_request:
-  push:
-    branches: [main]
-permissions:
-  contents: write # for `publish`; the gate job reads only
-concurrency:
-  group: bench-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-jobs:
-  bench:
-    uses: ComlineProject/.github/.github/workflows/bench.yml@<sha>
-    with:
-      image: ghcr.io/comlineproject/ci-rust:<tag>@sha256:<digest>
-      ledger: runtime/core/benches/accepted-regressions.toml
-      report-path: runtime/conformance/reports/rust.bench.json
-      publish: true
-```
+There is no shared one: core and runtime each have their own, which calls
+[langsframew's bench actions](https://kinflou.github.io/langsframew/setting-up/benchmarks.html).
 
 ### fuzz.yml
 
@@ -247,8 +200,8 @@ jobs:
 
 `lint.yml` runs actionlint on every workflow here and validates
 `renovate-config.json`. `selftest.yml` calls `rust-ci.yml` on the fixture crate
-in `selftest/`. `bench.yml` and `fuzz.yml` need the CI image and a repository's
-own targets, so only actionlint checks them here.
+in `selftest/`. `fuzz.yml` needs the CI image and a repository's own targets, so
+only actionlint checks it here.
 
 ### lint.yml
 

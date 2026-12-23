@@ -1,9 +1,8 @@
 name: Selftest
 
 # Runs the reusable rust-ci.yml on a tiny fixture crate (selftest/), so the
-# whole matrix really runs. bench.yml and fuzz.yml need the CI image and a
-# repository's own bench and fuzz targets; they are checked by the lint
-# workflow only.
+# whole matrix really runs. fuzz.yml needs the CI image and a repository's own
+# fuzz targets; it is checked by the lint workflow only.
 
 on:
   push:

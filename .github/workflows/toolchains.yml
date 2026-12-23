@@ -1,0 +1,96 @@
+name: Toolchains
+
+# Reusable workflow: build and test a Cargo project on beta and nightly. A
+# repository calls it on a schedule, so a compiler change can't block its pull
+# requests.
+#
+# - `rust / test (<toolchain>)`: rust-ci.yml's toolchain matrix, and nothing
+#   else of it;
+# - `report`: when one fails, an issue in the calling repository, or a comment
+#   on the one that is already open.
+#
+# This isn't an option of rust-ci.yml because of `report`. GitHub doesn't start
+# a run when a job in a called workflow asks for more than the caller grants,
+# even a job it would skip, so every pull request's CI would have to grant
+# `issues: write`.
+#
+# The caller's job grants `contents: read` and `issues: write`. Concurrency is
+# the caller's too. See README.md for a caller.
+
+on:
+  workflow_call:
+    inputs:
+      toolchains:
+        description: JSON array of the toolchains to test.
+        type: string
+        default: '["beta","nightly"]'
+      # The others are rust-ci.yml's own, passed on.
+      features:
+        type: string
+        default: ''
+      features-package:
+        type: string
+        default: ''
+      build-args:
+        type: string
+        default: ''
+      test-args:
+        type: string
+        default: ''
+      targets:
+        type: string
+        default: ''
+      working-directory:
+        type: string
+        default: .
+      extra-setup:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: rust
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      toolchains: ${{ inputs.toolchains }}
+      cross-platform: false
+      canary: false
+      features: ${{ inputs.features }}
+      features-package: ${{ inputs.features-package }}
+      build-args: ${{ inputs.build-args }}
+      test-args: ${{ inputs.test-args }}
+      targets: ${{ inputs.targets }}
+      working-directory: ${{ inputs.working-directory }}
+      extra-setup: ${{ inputs.extra-setup }}
+
+  # The only job that can write issues, and it runs none of the caller's code.
+  report:
+    name: report
+    needs: rust
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Open an issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Scheduled toolchain tests failed
+          TOOLCHAINS: ${{ inputs.toolchains }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="A test run on $TOOLCHAINS failed: $RUN. Each toolchain's job in it says which failed and why."
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json number,title --jq "map(select(.title == env.TITLE)) | first | .number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"
+          fi

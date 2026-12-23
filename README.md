@@ -60,8 +60,8 @@ workflow, next to the call. Every job's first step is `step-security/harden-runn
 in audit mode (it supports Linux, macOS and Windows hosted runners; audit only
 on the last two).
 
-On a pull request, `macos-15-intel` stands in for `macos-15`: an Intel Mac
-instead of Apple silicon. GitHub has too few Apple silicon Macs for now, and
+Except on the default branch, `macos-15-intel` stands in for `macos-15`: an Intel
+Mac instead of Apple silicon. GitHub has too few Apple silicon Macs for now, and
 cancels a job that doesn't get one in time, which would hold up a pull request
 that needs the check. The names differ, so a branch rule has to require
 `test (macos-15-intel)`: no pull request reports `test (macos-15)`.

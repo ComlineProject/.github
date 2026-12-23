@@ -7,8 +7,8 @@ name: Rust CI
 #   schedule, with toolchains.yml, so a compiler change can't block its pull
 #   requests;
 # - `test (<os>)`: stable on ubuntu-24.04-arm, macos-15 and windows-2025
-#   (`cross-platform`). On a pull request, macos-15-intel stands in for
-#   macos-15: an Intel Mac instead of Apple silicon;
+#   (`cross-platform`). Except on the default branch, macos-15-intel stands
+#   in for macos-15: an Intel Mac instead of Apple silicon;
 # - `canary (ubuntu-26.04)`: stable on the next Ubuntu, which may fail without
 #   failing the run (`canary`).
 #
@@ -153,8 +153,9 @@ jobs:
           - ubuntu-24.04-arm
           # GitHub has too few Apple silicon Macs (December 2026), and cancels
           # a job that doesn't get one in time, which would hold up a pull
-          # request. Its Intel Macs run the same macOS, until August 2027.
-          - ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+          # request. Its Intel Macs run the same macOS, until August 2027. The
+          # default branch still uses Apple silicon: nothing waits for its runs.
+          - ${{ github.ref_name == github.event.repository.default_branch && 'macos-15' || 'macos-15-intel' }}
           - windows-2025
     env:
       RUSTUP_TOOLCHAIN: stable

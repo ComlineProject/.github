@@ -6,7 +6,8 @@ Organization-wide defaults and shared CI for the ComlineProject repositories.
   repository that has none of its own.
 - [`renovate-config.json`](renovate-config.json): the shared Renovate preset.
 - [`.github/workflows/`](.github/workflows): reusable workflows
-  ([`rust-ci.yml`](#rust-ciyml), [`fuzz.yml`](#fuzzyml)).
+  ([`rust-ci.yml`](#rust-ciyml), [`toolchains.yml`](#toolchainsyml),
+  [`fuzz.yml`](#fuzzyml)).
 
 ## Renovate
 
@@ -49,10 +50,10 @@ these workflows.
 
 ### rust-ci.yml
 
-Builds and tests a Cargo project: a toolchain matrix on `ubuntu-24.04`, stable
-on `ubuntu-24.04-arm`, `macos-15` and `windows-2025`, and stable on
-`ubuntu-26.04` as a canary that may fail without failing the run. Toolchains
-are installed with `dtolnay/rust-toolchain` and exported as `RUSTUP_TOOLCHAIN`,
+Builds and tests a Cargo project: a toolchain matrix on `ubuntu-24.04` (stable
+unless the caller says otherwise), stable on `ubuntu-24.04-arm`, `macos-15` and
+`windows-2025`, and stable on `ubuntu-26.04` as a canary that may fail without
+failing the run. Toolchains are installed with `dtolnay/rust-toolchain` and exported as `RUSTUP_TOOLCHAIN`,
 so they win over a `rust-toolchain.toml`. Jobs that are special to one
 repository (other targets, generated-file checks, harnesses) stay in its own
 workflow, next to the call. Every job's first step is `step-security/harden-runner`
@@ -67,7 +68,7 @@ that needs the check. The names differ, so a branch rule has to require
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `toolchains` | string (JSON) | `["stable","beta","nightly"]` | Toolchains of the matrix job. |
+| `toolchains` | string (JSON) | `["stable"]` | Toolchains of the matrix job. |
 | `features` | string | empty | Features for one more `cargo test --features` run; empty for none. |
 | `features-package` | string | empty | `-p <package>` for that run; empty for the root package. |
 | `build-args` | string | empty | Extra arguments for every `cargo build` (e.g. `--locked`). |
@@ -97,6 +98,45 @@ jobs:
       features-package: comline-runtime
       test-args: --locked
 ```
+
+### toolchains.yml
+
+Builds and tests a Cargo project on beta and nightly, on a schedule rather than
+on pull requests, so a compiler change can't block one. It runs `rust-ci.yml`'s
+toolchain matrix. When that fails, it opens an issue titled
+`Scheduled toolchain tests failed`, or comments on the one that is already open.
+
+Schedules only run in the repository that declares them, so each repository has
+a caller of its own, with the same build and test inputs as its CI call:
+
+```yaml
+name: Toolchains
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  toolchains:
+    permissions:
+      contents: read
+      issues: write
+    uses: ComlineProject/.github/.github/workflows/toolchains.yml@<sha>
+    with:
+      features: tokio
+      features-package: comline-runtime
+      test-args: --locked
+```
+
+The inputs are `toolchains` (`["beta","nightly"]` by default) and these of
+`rust-ci.yml`'s: `features`, `features-package`, `build-args`, `test-args`,
+`targets`, `working-directory` and `extra-setup`.
+
+It is a workflow of its own because opening an issue takes `issues: write`.
+GitHub doesn't start a run when a called workflow asks for more than its caller
+grants, even in a job that would be skipped, so as an option of `rust-ci.yml` it
+would stop every caller that grants `contents: read` alone.
 
 ### bench.yml
 
@@ -168,8 +208,8 @@ jobs:
 ## Checks
 
 `lint.yml` runs actionlint on every workflow here and validates
-`renovate-config.json`. `selftest.yml` calls `rust-ci.yml` on the fixture crate
-in `selftest/`. `fuzz.yml` needs the CI image and a repository's own targets, so
+`renovate-config.json`. `selftest.yml` calls `rust-ci.yml` and `toolchains.yml`
+on the fixture crate in `selftest/`. `fuzz.yml` needs the CI image and a repository's own targets, so
 only actionlint checks it here.
 
 ### lint.yml

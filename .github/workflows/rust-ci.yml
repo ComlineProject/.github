@@ -2,7 +2,10 @@ name: Rust CI
 
 # Reusable workflow: build and test a Cargo project.
 #
-# - `test (<toolchain>)`: the toolchain matrix on ubuntu-24.04;
+# - `test (<toolchain>)`: the toolchain matrix on ubuntu-24.04, stable unless
+#   the caller says otherwise. A repository tests beta and nightly on a
+#   schedule, with toolchains.yml, so a compiler change can't block its pull
+#   requests;
 # - `test (<os>)`: stable on ubuntu-24.04-arm, macos-15 and windows-2025
 #   (`cross-platform`). On a pull request, macos-15-intel stands in for
 #   macos-15: an Intel Mac instead of Apple silicon;
@@ -30,7 +33,7 @@ on:
       toolchains:
         description: JSON array of the toolchains for the matrix job.
         type: string
-        default: '["stable","beta","nightly"]'
+        default: '["stable"]'
       features:
         description: >-
           Cargo features for one more `cargo test` run on top of the default
@@ -90,6 +93,8 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     strategy:
+      # One toolchain failing doesn't cancel the others, so each reports.
+      fail-fast: false
       matrix:
         toolchain: ${{ fromJSON(inputs.toolchains) }}
     env:

@@ -1,8 +1,12 @@
 name: Selftest
 
-# Runs the reusable rust-ci.yml on a tiny fixture crate (selftest/), so the
-# whole matrix really runs. fuzz.yml needs the CI image and a repository's own
-# fuzz targets; it is checked by the lint workflow only.
+# Runs the reusable rust-ci.yml and toolchains.yml on a tiny fixture crate
+# (selftest/), so the whole matrix really runs. fuzz.yml needs the CI image and
+# a repository's own fuzz targets; it is checked by the lint workflow only.
+#
+# Each is called with the permissions a repository gives it. If a called job
+# asks for more, GitHub doesn't start this run at all, and a pull request then
+# shows no check from it rather than a red one.
 
 on:
   push:
@@ -29,3 +33,16 @@ jobs:
       build-args: --locked
       test-args: --locked
       extra-setup: echo "extra setup ran on $RUNNER_OS"
+
+  toolchains:
+    name: toolchains
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/toolchains.yml
+    with:
+      working-directory: selftest
+      features: extra
+      features-package: selftest-fixture
+      build-args: --locked
+      test-args: --locked

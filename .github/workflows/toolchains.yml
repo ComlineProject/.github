@@ -1,11 +1,11 @@
 name: Toolchains
 
-# Reusable workflow: build and test a Cargo project on beta and nightly. A
-# repository calls it on a schedule, so a compiler change can't block its pull
-# requests.
+# Reusable workflow: build and test a Cargo project on beta and nightly, and
+# on Apple silicon. A repository calls it on a schedule, so neither a compiler
+# change nor GitHub's shortage of those Macs can block its pull requests.
 #
-# - `rust / test (<toolchain>)`: rust-ci.yml's toolchain matrix, and nothing
-#   else of it;
+# - `rust / test (<toolchain>)` and `rust / test (<os>)`: rust-ci.yml's two
+#   matrices, and nothing else of it;
 # - `report`: when one fails, an issue in the calling repository, or a comment
 #   on the one that is already open.
 #
@@ -24,6 +24,10 @@ on:
         description: JSON array of the toolchains to test.
         type: string
         default: '["beta","nightly"]'
+      platforms:
+        description: JSON array of the runners to test stable on.
+        type: string
+        default: '["macos-15"]'
       # The others are rust-ci.yml's own, passed on.
       features:
         type: string
@@ -56,7 +60,7 @@ jobs:
     uses: ./.github/workflows/rust-ci.yml
     with:
       toolchains: ${{ inputs.toolchains }}
-      cross-platform: false
+      platforms: ${{ inputs.platforms }}
       canary: false
       features: ${{ inputs.features }}
       features-package: ${{ inputs.features-package }}
@@ -70,7 +74,7 @@ jobs:
   report:
     name: report
     needs: rust
-    if: failure()
+    if: ${{ !cancelled() && needs.rust.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -82,11 +86,18 @@ jobs:
       - name: Open an issue, or comment on the open one
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Scheduled toolchain tests failed
-          TOOLCHAINS: ${{ inputs.toolchains }}
+          TITLE: Scheduled tests failed
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          body="A test run on $TOOLCHAINS failed: $RUN. Each toolchain's job in it says which failed and why."
+          # A job GitHub had no machine for has no runner. It fails the run, but
+          # no test failed. One that ran out of time counts as cancelled.
+          failed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.status == "completed" and (.runner_id // 0) > 0 and (.conclusion | IN("success", "skipped") | not)) | "- \(.name)"')
+          if [ -z "$failed" ]; then
+            echo "Nothing to report: no job that ran has failed."
+            exit 0
+          fi
+          body=$(printf '%s\n\n%s' "$RUN" "$failed")
           number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json number,title --jq "map(select(.title == env.TITLE)) | first | .number // empty")
           if [ -n "$number" ]; then

@@ -7,7 +7,7 @@ Organization-wide defaults and shared CI for the ComlineProject repositories.
 - [`renovate-config.json`](renovate-config.json): the shared Renovate preset.
 - [`.github/workflows/`](.github/workflows): reusable workflows
   ([`rust-ci.yml`](#rust-ciyml), [`toolchains.yml`](#toolchainsyml),
-  [`fuzz.yml`](#fuzzyml)).
+  [`fuzz.yml`](#fuzzyml), [`generator-build.yml`](#generator-buildyml)).
 
 ## Renovate
 
@@ -210,12 +210,71 @@ jobs:
       publish: true
 ```
 
+### generator-build.yml
+
+Builds a Comline generator's `.wasm` for a release, and packages it as three
+archives in one workflow artifact, named after the binary:
+
+| Archive | Holds |
+| --- | --- |
+| `<bin>.tar.gz` | The generator, stripped. |
+| `<bin>-symbols.tar.gz` | The same build with its debug symbols. It runs in the stripped one's place, and has the same build id. |
+| `<bin>-source.tar.xz` | The source with every dependency, and `build-generator.sh`, which builds the same bytes from it offline. |
+
+The released generator is built from that source, with that script, so an
+incomplete source archive fails the build. Each archive has its checksum beside
+it (`<archive>.sha256`) and one per file inside (`SHA256SUMS`). The last step
+unpacks all three, runs the generator and checks that it states the package's
+version.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `package` | string | required | The Cargo package that has the generator's binary. |
+| `bin` | string | required | The binary, which also names the archives. |
+| `manifest` | string | `codegen/Cargo.toml` | That package's manifest, for its version. |
+| `tag-prefix` | string | `generator-v` | What a release tag has before the version. On any other tag the build fails. |
+
+The repository needs a committed `Cargo.lock`, `LICENSE` and `README.md` at its
+root, the exact toolchain as `channel` in `rust-toolchain.toml`, and this profile
+in its `Cargo.toml`:
+
+```toml
+[profile.dist]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+```
+
+It needs `contents: read`, so a pull request can run it too. Attesting the
+archives and creating the release take more, which a called workflow can't ask
+for without its pull request runs failing to start, so those are jobs of the
+caller:
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ["generator-v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "Cargo.lock"]
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ComlineProject/.github/.github/workflows/generator-build.yml@<sha>
+    with:
+      package: comline-codegen-rust
+      bin: comline-gen-rust
+  # `attest` and `release`, on a tag only: see comline-rust's release.yml.
+```
+
 ## Checks
 
 `lint.yml` runs actionlint on every workflow here and validates
 `renovate-config.json`. `selftest.yml` calls `rust-ci.yml` and `toolchains.yml`
-on the fixture crate in `selftest/`. `fuzz.yml` needs the CI image and a repository's own targets, so
-only actionlint checks it here.
+on the fixture crate in `selftest/`. `fuzz.yml` needs the CI image and a
+repository's own targets, and `generator-build.yml` needs a generator, so only
+actionlint checks them here.
 
 ### lint.yml
 

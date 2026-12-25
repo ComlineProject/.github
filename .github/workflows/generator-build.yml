@@ -1,0 +1,219 @@
+name: Generator build
+
+# Reusable workflow: build a Comline generator's `.wasm` for a release, as three
+# archives in one workflow artifact:
+#
+# - `<bin>.tar.gz`: the generator, stripped;
+# - `<bin>-symbols.tar.gz`: the same build with its debug symbols;
+# - `<bin>-source.tar.xz`: the source it was built from, with every dependency.
+#
+# The build runs offline, in the collected source, with the `build-generator.sh`
+# the archive ships: an archive that lacks something fails here, and anyone can
+# build the same bytes from it. The paths in the symbols lead into the archive.
+#
+# Every archive has its checksum beside it (`<archive>.sha256`) and one per file
+# inside (`SHA256SUMS`).
+#
+# It only builds, so `contents: read` is enough, and a caller can run it on pull
+# requests. Attesting the archives and creating a release are the caller's jobs:
+# they need more. See README.md for a caller.
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The Cargo package that has the generator's binary.
+        type: string
+        required: true
+      bin:
+        description: The binary, which also names the archives.
+        type: string
+        required: true
+      manifest:
+        description: That package's Cargo.toml, from the repository root.
+        type: string
+        default: codegen/Cargo.toml
+      tag-prefix:
+        description: What a release tag has before the version.
+        type: string
+        default: generator-v
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.bin }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: wasm32-wasip1
+      PACKAGE: ${{ inputs.package }}
+      BIN: ${{ inputs.bin }}
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A tag that disagrees with the package would publish a generator that
+      # states another version than its release.
+      - name: Read the version and toolchain
+        id: read
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          PREFIX: ${{ inputs.tag-prefix }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$MANIFEST" | head -n 1)"
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          if [ -z "$version" ] || [ -z "$channel" ]; then
+            echo "::error::no version in $MANIFEST, or no channel in rust-toolchain.toml"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$PREFIX$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version (expected $PREFIX$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: ${{ steps.read.outputs.channel }}
+          targets: wasm32-wasip1
+      - name: Collect the source
+        run: |
+          source="stage/$BIN-source"
+          mkdir -p "$source/.cargo"
+          git archive HEAD | tar -x -C "$source"
+          cd "$source"
+          cargo vendor --locked --versioned-dirs vendor > ../vendor.toml
+          cat ../vendor.toml >> .cargo/config.toml
+          rm ../vendor.toml
+          du -sh vendor
+      - name: Write the build script
+        run: |
+          cat > "stage/$BIN-source/build-generator.sh" <<SH
+          #!/bin/sh
+          # Builds the released $BIN.wasm, with its debug symbols, offline and to the
+          # same bytes: sh build-generator.sh [target directory]
+          # Needs the toolchain in rust-toolchain.toml, with $TARGET.
+          set -eu
+          cd "\$(dirname "\$0")"
+          rust="\$(rustc --print sysroot)/lib/rustlib/src/rust"
+          commit="\$(rustc -vV | sed -n 's/^commit-hash: //p')"
+          # The build id ties the generator to its symbols. The paths are made the
+          # same on every machine: this directory's, and the standard library's.
+          export CARGO_ENCODED_RUSTFLAGS="\$(printf '%s\037%s\037%s' \\
+            "-Clink-arg=--build-id=sha1" \\
+            "--remap-path-prefix=\$PWD=$BIN-source" \\
+            "--remap-path-prefix=\$rust=/rustc/\$commit")"
+          exec cargo build --locked --offline --profile dist --target $TARGET \\
+            --target-dir "\${1:-target}" -p $PACKAGE --bin $BIN
+          SH
+          cat "stage/$BIN-source/build-generator.sh"
+      - name: Build from the collected source, offline
+        run: sh "stage/$BIN-source/build-generator.sh" "$RUNNER_TEMP/target"
+      - name: Split the debug symbols
+        run: |
+          built="$RUNNER_TEMP/target/$TARGET/dist/$BIN.wasm"
+          mkdir -p "stage/$BIN" "stage/$BIN-symbols"
+          sysroot="$(rustc --print sysroot)"
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          objcopy() {
+            LD_LIBRARY_PATH="$sysroot/lib" "$sysroot/lib/rustlib/$host/bin/rust-objcopy" "$@"
+          }
+          # The whole build is the symbols file: tools read it as it is, and it
+          # runs in the stripped one's place.
+          cp "$built" "stage/$BIN-symbols/$BIN.wasm"
+          objcopy --strip-all --keep-section=build_id "$built" "stage/$BIN/$BIN.wasm"
+
+          id() {
+            objcopy --dump-section "build_id=$RUNNER_TEMP/id" "$1" "$RUNNER_TEMP/copy.wasm"
+            od -An -tx1 "$RUNNER_TEMP/id" | tr -d ' \n'
+          }
+          shipped="$(id "stage/$BIN/$BIN.wasm")"
+          symbols="$(id "stage/$BIN-symbols/$BIN.wasm")"
+          if [ -z "$shipped" ] || [ "$shipped" != "$symbols" ]; then
+            echo "::error::the symbols don't belong to the generator (ids '$shipped' and '$symbols')"
+            exit 1
+          fi
+          objcopy --dump-section ".debug_line=$RUNNER_TEMP/lines" \
+            "stage/$BIN-symbols/$BIN.wasm" "$RUNNER_TEMP/copy.wasm"
+          test -s "$RUNNER_TEMP/lines"
+          # The build machine's own paths mean nothing to anyone else.
+          for each in "$BIN" "$BIN-symbols"; do
+            if grep -aqF -e "$GITHUB_WORKSPACE" -e "$HOME/" "stage/$each/$BIN.wasm"; then
+              echo "::error::$each has paths of the machine it was built on"
+              exit 1
+            fi
+          done
+          ls -l "stage/$BIN" "stage/$BIN-symbols"
+      - name: Package
+        run: |
+          cp LICENSE README.md "stage/$BIN/"
+          cp LICENSE "stage/$BIN-symbols/"
+          mkdir dist
+          # The same input gives the same archive.
+          pack=(tar --sort=name --owner=0 --group=0 --numeric-owner "--mtime=@$(git log -1 --format=%ct)" -C stage)
+          for each in "$BIN" "$BIN-symbols" "$BIN-source"; do
+            # Inside: each file, to check what was extracted.
+            (cd "stage/$each" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > ../sums && mv ../sums SHA256SUMS)
+          done
+          "${pack[@]}" -c "$BIN" | gzip -9n > "dist/$BIN.tar.gz"
+          "${pack[@]}" -c "$BIN-symbols" | gzip -9n > "dist/$BIN-symbols.tar.gz"
+          "${pack[@]}" -c "$BIN-source" | xz -T0 > "dist/$BIN-source.tar.xz"
+          # Beside: each archive, to check the download.
+          for archive in dist/*; do
+            (cd dist && sha256sum "${archive#dist/}" > "${archive#dist/}.sha256")
+          done
+          ls -l dist
+      # What was packaged, not what was built: it has to run, and to state the
+      # version it's released as.
+      - name: Check the archives
+        env:
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/check"
+          (cd dist && sha256sum -c ./*.sha256)
+          for archive in dist/*.tar.*; do
+            case "$archive" in *.sha256) continue ;; esac
+            tar -xf "$archive" -C "$RUNNER_TEMP/check"
+          done
+          cd "$RUNNER_TEMP/check"
+          for each in "$BIN" "$BIN-symbols" "$BIN-source"; do
+            (cd "$each" && sha256sum --quiet -c SHA256SUMS)
+          done
+          cat > describe.mjs <<'JS'
+          import { readFileSync, openSync, writeFileSync } from "node:fs";
+          import { WASI } from "node:wasi";
+          const [wasm, version] = process.argv.slice(2);
+          // `Describe` as CBOR. It's answered at any IR format, so 0 will do.
+          const text = (s) => Buffer.concat([Buffer.from([0x60 + s.length]), Buffer.from(s)]);
+          writeFileSync("request", Buffer.concat([
+            Buffer.from([0xa3]), text("protocol"), Buffer.from([0]),
+            text("ir_format"), Buffer.from([0]), text("body"), text("Describe"),
+          ]));
+          const wasi = new WASI({
+            version: "preview1", args: ["generator"], returnOnExit: true,
+            stdin: openSync("request"), stdout: openSync("answer", "w"),
+          });
+          const module = await WebAssembly.compile(readFileSync(wasm));
+          const code = wasi.start(await WebAssembly.instantiate(module, wasi.getImportObject()));
+          const stated = readFileSync("answer").includes(Buffer.concat([text("version"), text(version)]));
+          console.log(`${wasm}: exit ${code}, states version ${version}: ${stated}`);
+          process.exit(code === 0 && stated ? 0 : 1);
+          JS
+          for each in "$BIN" "$BIN-symbols"; do
+            node --no-warnings describe.mjs "$each/$BIN.wasm" "$VERSION"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.bin }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

@@ -11,8 +11,13 @@ name: Generator build
 # the archive ships: an archive that lacks something fails here, and anyone can
 # build the same bytes from it. The paths in the symbols lead into the archive.
 #
-# Every archive has its checksum beside it (`<archive>.sha256`) and one per file
-# inside (`SHA256SUMS`).
+# Beside them, `<bin>.json` says what the release is: the component's name,
+# version, hashes and own description, and each archive's size and checksum. It's
+# enough to choose a release and check it. The generator's archive holds the same
+# without the archives, as `component.json`.
+#
+# Every one of these has its checksum beside it (`<file>.sha256`), and each
+# archive one per file inside (`SHA256SUMS`).
 #
 # It only builds, so `contents: read` is enough, and a caller can run it on pull
 # requests. Attesting the archives and creating a release are the caller's jobs:
@@ -27,6 +32,10 @@ on:
         required: true
       bin:
         description: The binary, which also names the archives.
+        type: string
+        required: true
+      component:
+        description: The name it's installed under, like `comline/rust`.
         type: string
         required: true
       manifest:
@@ -54,6 +63,7 @@ jobs:
       TARGET: wasm32-wasip1
       PACKAGE: ${{ inputs.package }}
       BIN: ${{ inputs.bin }}
+      COMPONENT: ${{ inputs.component }}
     steps:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
@@ -153,64 +163,148 @@ jobs:
             fi
           done
           ls -l "stage/$BIN" "stage/$BIN-symbols"
-      - name: Package
+      # A component is known by its BLAKE3 hash.
+      - name: Install b3sum
+        run: cargo install b3sum --version 1.8.9 --locked --root "$RUNNER_TEMP/b3sum"
+      - name: Write the describe script
         run: |
+          cat > "$RUNNER_TEMP/describe.mjs" <<'JS'
+          // Runs a generator's `Describe` and writes the description as JSON.
+          import { mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+          import { tmpdir } from "node:os";
+          import { join } from "node:path";
+          import { WASI } from "node:wasi";
+
+          const at = mkdtempSync(join(tmpdir(), "describe-"));
+          const [request, answer] = [join(at, "request"), join(at, "answer")];
+
+          // `Describe` as CBOR. It's answered at any IR format, so 0 will do.
+          const text = (s) => Buffer.concat([Buffer.from([0x60 + s.length]), Buffer.from(s)]);
+          writeFileSync(request, Buffer.concat([
+            Buffer.from([0xa3]), text("protocol"), Buffer.from([0]),
+            text("ir_format"), Buffer.from([0]), text("body"), text("Describe"),
+          ]));
+          const wasi = new WASI({
+            version: "preview1", args: ["generator"], returnOnExit: true,
+            stdin: openSync(request), stdout: openSync(answer, "w"),
+          });
+          const module = await WebAssembly.compile(readFileSync(process.argv[2]));
+          const code = wasi.start(await WebAssembly.instantiate(module, wasi.getImportObject()));
+          if (code !== 0) throw new Error(`the generator exited with ${code}`);
+
+          // The CBOR an answer is made of.
+          const bytes = readFileSync(answer);
+          let pos = 0;
+          function read() {
+            const first = bytes[pos++];
+            const [major, info] = [first >> 5, first & 31];
+            if (major === 7) {
+              const simple = { 20: false, 21: true, 22: null };
+              if (info in simple) return simple[info];
+              throw new Error(`simple value ${info} at ${pos - 1}`);
+            }
+            let size = info;
+            if (info >= 24) {
+              const width = { 24: 1, 25: 2, 26: 4, 27: 8 }[info];
+              if (!width) throw new Error(`length ${info} at ${pos - 1}`);
+              size = Number(BigInt("0x" + bytes.toString("hex", pos, pos + width)));
+              if (!Number.isSafeInteger(size)) throw new Error(`a number too large at ${pos - 1}`);
+              pos += width;
+            }
+            switch (major) {
+              case 0: return size;
+              case 3: return bytes.toString("utf8", pos, (pos += size));
+              case 4: return Array.from({ length: size }, read);
+              case 5: return Object.fromEntries(Array.from({ length: size }, () => [read(), read()]));
+            }
+            throw new Error(`type ${major} at ${pos - 1}`);
+          }
+          const { Describe } = read();
+          if (!Describe || pos !== bytes.length) throw new Error("the answer isn't a description");
+          console.log(JSON.stringify(Describe));
+          JS
+      - name: Package
+        env:
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          b3() { echo "blake3:$("$RUNNER_TEMP/b3sum/bin/b3sum" --no-names "$1")"; }
           cp LICENSE README.md "stage/$BIN/"
           cp LICENSE "stage/$BIN-symbols/"
           mkdir dist
-          # The same input gives the same archive.
-          pack=(tar --sort=name --owner=0 --group=0 --numeric-owner "--mtime=@$(git log -1 --format=%ct)" -C stage)
-          for each in "$BIN" "$BIN-symbols" "$BIN-source"; do
-            # Inside: each file, to check what was extracted.
-            (cd "stage/$each" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > ../sums && mv ../sums SHA256SUMS)
-          done
-          "${pack[@]}" -c "$BIN" | gzip -9n > "dist/$BIN.tar.gz"
-          "${pack[@]}" -c "$BIN-symbols" | gzip -9n > "dist/$BIN-symbols.tar.gz"
-          "${pack[@]}" -c "$BIN-source" | xz -T0 > "dist/$BIN-source.tar.xz"
-          # Beside: each archive, to check the download.
-          for archive in dist/*; do
-            (cd dist && sha256sum "${archive#dist/}" > "${archive#dist/}.sha256")
+          # The same input gives the same archive. Inside: each file's checksum,
+          # to check what was extracted.
+          pack() {
+            (cd "stage/$1" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > ../sums && mv ../sums SHA256SUMS)
+            tar --sort=name --owner=0 --group=0 --numeric-owner "--mtime=@$(git log -1 --format=%ct)" -C stage -c "$1"
+          }
+          pack "$BIN-symbols" | gzip -9n > "dist/$BIN-symbols.tar.gz"
+          pack "$BIN-source" | xz -T0 > "dist/$BIN-source.tar.xz"
+
+          # The manifest a component is installed with, as
+          # generation/components has it.
+          node --no-warnings "$RUNNER_TEMP/describe.mjs" "stage/$BIN/$BIN.wasm" > description.json
+          jq -n --slurpfile description description.json \
+            --arg name "$COMPONENT" --arg version "$VERSION" \
+            --arg hash "$(b3 "stage/$BIN/$BIN.wasm")" \
+            --arg symbols "$(b3 "stage/$BIN-symbols/$BIN.wasm")" \
+            --arg source "$(b3 "dist/$BIN-source.tar.xz")" \
+            '{
+              manifest: 1, kind: "generator", $name, $version, $hash, $symbols, $source,
+              description: $description[0]
+            }' > "stage/$BIN/component.json"
+          pack "$BIN" | gzip -9n > "dist/$BIN.tar.gz"
+
+          # The same, with where each part is.
+          archive() {
+            jq -n --arg file "$1" --argjson size "$(stat -c %s "dist/$1")" \
+              --arg sha256 "$(sha256sum "dist/$1" | cut -d ' ' -f 1)" '{$file, $size, $sha256}'
+          }
+          jq --argjson component "$(archive "$BIN.tar.gz")" \
+            --argjson symbols "$(archive "$BIN-symbols.tar.gz")" \
+            --argjson source "$(archive "$BIN-source.tar.xz")" \
+            '. + {archives: {$component, $symbols, $source}}' \
+            "stage/$BIN/component.json" > "dist/$BIN.json"
+          # Beside: each file's checksum, to check the download.
+          for file in dist/*; do
+            (cd dist && sha256sum "${file#dist/}" > "${file#dist/}.sha256")
           done
           ls -l dist
-      # What was packaged, not what was built: it has to run, and to state the
-      # version it's released as.
+          jq 'del(.description.languages[].support)' "dist/$BIN.json"
+      # What was packaged, not what was built: it has to run, and to be what the
+      # manifest says, at the version it's released as.
       - name: Check the archives
         env:
           VERSION: ${{ steps.read.outputs.version }}
         run: |
           mkdir "$RUNNER_TEMP/check"
           (cd dist && sha256sum -c ./*.sha256)
-          for archive in dist/*.tar.*; do
-            case "$archive" in *.sha256) continue ;; esac
+          for archive in dist/*.tar.gz dist/*.tar.xz; do
             tar -xf "$archive" -C "$RUNNER_TEMP/check"
           done
+          cp "dist/$BIN.json" "dist/$BIN-source.tar.xz" "$RUNNER_TEMP/check"
           cd "$RUNNER_TEMP/check"
           for each in "$BIN" "$BIN-symbols" "$BIN-source"; do
             (cd "$each" && sha256sum --quiet -c SHA256SUMS)
           done
-          cat > describe.mjs <<'JS'
-          import { readFileSync, openSync, writeFileSync } from "node:fs";
-          import { WASI } from "node:wasi";
-          const [wasm, version] = process.argv.slice(2);
-          // `Describe` as CBOR. It's answered at any IR format, so 0 will do.
-          const text = (s) => Buffer.concat([Buffer.from([0x60 + s.length]), Buffer.from(s)]);
-          writeFileSync("request", Buffer.concat([
-            Buffer.from([0xa3]), text("protocol"), Buffer.from([0]),
-            text("ir_format"), Buffer.from([0]), text("body"), text("Describe"),
-          ]));
-          const wasi = new WASI({
-            version: "preview1", args: ["generator"], returnOnExit: true,
-            stdin: openSync("request"), stdout: openSync("answer", "w"),
-          });
-          const module = await WebAssembly.compile(readFileSync(wasm));
-          const code = wasi.start(await WebAssembly.instantiate(module, wasi.getImportObject()));
-          const stated = readFileSync("answer").includes(Buffer.concat([text("version"), text(version)]));
-          console.log(`${wasm}: exit ${code}, states version ${version}: ${stated}`);
-          process.exit(code === 0 && stated ? 0 : 1);
-          JS
-          for each in "$BIN" "$BIN-symbols"; do
-            node --no-warnings describe.mjs "$each/$BIN.wasm" "$VERSION"
+
+          same() {
+            if [ "$2" != "$3" ]; then
+              echo "::error::$1: '$2' is not '$3'"
+              exit 1
+            fi
+            echo "$1: ok"
+          }
+          says() { jq -cS "$1" "$BIN.json"; }
+          same "the manifest in the archive" "$(jq -cS . "$BIN/component.json")" "$(says 'del(.archives)')"
+          for each in "hash $BIN/$BIN.wasm" "symbols $BIN-symbols/$BIN.wasm" "source $BIN-source.tar.xz"; do
+            read -r key file <<< "$each"
+            same "the hash of $file" "\"blake3:$("$RUNNER_TEMP/b3sum/bin/b3sum" --no-names "$file")\"" "$(says ".$key")"
           done
+          for each in "$BIN" "$BIN-symbols"; do
+            stated="$(node --no-warnings "$RUNNER_TEMP/describe.mjs" "$each/$BIN.wasm" | jq -cS .)"
+            same "what $each says of itself" "$stated" "$(says .description)"
+          done
+          same "the versions it states" "$(says '[.version, .description.languages[].version] | unique')" "[\"$VERSION\"]"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.bin }}

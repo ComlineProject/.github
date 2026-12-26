@@ -212,25 +212,27 @@ jobs:
 
 ### generator-build.yml
 
-Builds a Comline generator's `.wasm` for a release, and packages it as three
-archives in one workflow artifact, named after the binary:
+Builds a Comline generator's `.wasm` for a release, and packages it in one
+workflow artifact, as files named after the binary:
 
-| Archive | Holds |
+| File | Holds |
 | --- | --- |
-| `<bin>.tar.gz` | The generator, stripped. |
+| `<bin>.json` | What the release is: the component's name, version and hashes, its answer to `Describe`, and each archive's file name, size and SHA-256. |
+| `<bin>.tar.gz` | The generator, stripped, and `component.json`: the same as `<bin>.json` without the archives, in the form it's installed with. |
 | `<bin>-symbols.tar.gz` | The same build with its debug symbols. It runs in the stripped one's place, and has the same build id. |
 | `<bin>-source.tar.xz` | The source with every dependency, and `build-generator.sh`, which builds the same bytes from it offline. |
 
 The released generator is built from that source, with that script, so an
-incomplete source archive fails the build. Each archive has its checksum beside
-it (`<archive>.sha256`) and one per file inside (`SHA256SUMS`). The last step
-unpacks all three, runs the generator and checks that it states the package's
-version.
+incomplete source archive fails the build. Each file has its checksum beside it
+(`<file>.sha256`), and each archive one per file inside (`SHA256SUMS`). The last
+step unpacks all three, runs the generator, and checks that the manifest matches
+it and that it states the package's version.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `package` | string | required | The Cargo package that has the generator's binary. |
-| `bin` | string | required | The binary, which also names the archives. |
+| `bin` | string | required | The binary, which also names the files. |
+| `component` | string | required | The name it's installed under, `<owner>/<name>`. |
 | `manifest` | string | `codegen/Cargo.toml` | That package's manifest, for its version. |
 | `tag-prefix` | string | `generator-v` | What a release tag has before the version. On any other tag the build fails. |
 
@@ -265,6 +267,7 @@ jobs:
     with:
       package: comline-codegen-rust
       bin: comline-gen-rust
+      component: comline/rust
   # `attest` and `release`, on a tag only: see comline-rust's release.yml.
 ```
 

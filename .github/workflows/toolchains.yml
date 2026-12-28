@@ -6,8 +6,8 @@ name: Toolchains
 #
 # - `rust / test (<toolchain>)` and `rust / test (<os>)`: rust-ci.yml's two
 #   matrices, and nothing else of it;
-# - `report`: when one fails, an issue in the calling repository, or a comment
-#   on the one that is already open.
+# - `report`: when one fails, or has had no machine for three weeks, an issue
+#   in the calling repository, or a comment on the one that is already open.
 #
 # This isn't an option of rust-ci.yml because of `report`. GitHub doesn't start
 # a run when a job in a called workflow asks for more than the caller grants,
@@ -86,22 +86,58 @@ jobs:
       - name: Open an issue, or comment on the open one
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Scheduled tests failed
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Three weekly runs without a machine, less a day, as GitHub starts
+          # scheduled runs hours early or late.
+          UNTESTED_DAYS: 20
         run: |
+          jobs() { # <run id>: its finished jobs, each on a line of JSON
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?per_page=100" \
+              --jq '.jobs[] | select(.status == "completed" and .conclusion != "skipped") | {name, conclusion, ran: ((.runner_id // 0) > 0)}'
+          }
+          report() { # <title> <body>
+            number=$(TITLE=$1 gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+              --json number,title --jq "map(select(.title == env.TITLE)) | first | .number // empty")
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$2"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$1" --body "$2"
+            fi
+          }
+
           # A job GitHub had no machine for has no runner. It fails the run, but
           # no test failed. One that ran out of time counts as cancelled.
-          failed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.status == "completed" and (.runner_id // 0) > 0 and (.conclusion | IN("success", "skipped") | not)) | "- \(.name)"')
-          if [ -z "$failed" ]; then
-            echo "Nothing to report: no job that ran has failed."
-            exit 0
-          fi
-          body=$(printf '%s\n\n%s' "$RUN" "$failed")
-          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
-            --json number,title --jq "map(select(.title == env.TITLE)) | first | .number // empty")
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          now=$(jobs "$GITHUB_RUN_ID")
+          failed=$(jq -r 'select(.ran and .conclusion != "success") | "- \(.name)"' <<<"$now")
+          if [ -n "$failed" ]; then
+            report "Scheduled tests failed" "$(printf '%s\n\n%s' "$RUN" "$failed")"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"
+            echo "No job that ran has failed."
+          fi
+
+          # One without a machine is reported only when it has had none for
+          # weeks: since the last run it did run in, or the first run there is.
+          missed=$(jq -r 'select(.ran | not) | .name' <<<"$now")
+          [ -n "$missed" ] || exit 0
+          workflow=${GITHUB_WORKFLOW_REF%%@*}
+          earlier=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=completed -F per_page=30 \
+            --jq '.workflow_runs[] | select(.id != (env.GITHUB_RUN_ID | tonumber)) | "\(.id) \(.created_at)"')
+          untested=''
+          while read -r name; do
+            since='' ran=''
+            while read -r id created; do
+              [ -n "$id" ] || continue
+              since=$created
+              ran=$(jobs "$id" | NAME=$name jq -r 'select(.name == env.NAME and .ran) | "yes"')
+              [ -z "$ran" ] || break
+            done <<<"$earlier"
+            days=0
+            [ -z "$since" ] || days=$((($(date +%s) - $(date -d "$since" +%s)) / 86400))
+            if [ -n "$ran" ]; then last="last ran on ${since%T*}"; else last="hasn't run yet, in runs since ${since%T*}"; fi
+            echo "$name: no machine; ${since:+$last, }$days days."
+            [ "$days" -lt "$UNTESTED_DAYS" ] || untested+="- $name: $last"$'\n'
+          done <<<"$missed"
+          if [ -n "$untested" ]; then
+            report "Scheduled tests get no machine" "$(printf '%s\n\nGitHub had no machine for these again, so nothing has tested them for %s days or more:\n\n%s' "$RUN" "$UNTESTED_DAYS" "$untested")"
           fi

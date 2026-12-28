@@ -95,6 +95,10 @@ on:
         description: The file published as the reports branch's README.md.
         type: string
         default: .github/reports-branch.md
+    secrets:
+      site-token:
+        description: Starts the Observatory's build after a publish; without it the site waits for its schedule.
+        required: false
 
 permissions:
   contents: read
@@ -334,7 +338,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Publish (dry run)
         if: inputs.publish && (github.ref != format('refs/heads/{0}', inputs.default-branch) || github.event_name == 'pull_request')
-        uses: Kinflou/langsframew/.github/actions/publish-report@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
+        uses: Kinflou/langsframew/.github/actions/publish-report@45e065ad02c19c22998dacfa58221e6465acf5a2 # v0.20.0
         with:
           reports: ${{ inputs.report-path }}
           readme: ${{ inputs.reports-readme }}
@@ -377,7 +381,9 @@ jobs:
             echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $header"
           } >> "$GITHUB_ENV"
       - name: Publish to the reports branch
-        uses: Kinflou/langsframew/.github/actions/publish-report@2637d7d2365be4631e1484ae30772f10634b81e9 # v0.7.0
+        uses: Kinflou/langsframew/.github/actions/publish-report@45e065ad02c19c22998dacfa58221e6465acf5a2 # v0.20.0
         with:
           reports: ${{ runner.temp }}/report/${{ steps.artifact.outputs.name }}
           readme: ${{ inputs.reports-readme }}
+          site: ComlineProject/observatory/site.yml
+          site-token: ${{ secrets.site-token }}

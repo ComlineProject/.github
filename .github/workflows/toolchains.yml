@@ -123,9 +123,9 @@ jobs:
           earlier=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs" \
             -f branch="$GITHUB_REF_NAME" -f status=completed -F per_page=30 \
             --jq '.workflow_runs[] | select(.id != (env.GITHUB_RUN_ID | tonumber)) | "\(.id) \(.created_at)"')
-          untested=
+          untested=''
           while read -r name; do
-            since= ran=
+            since='' ran=''
             while read -r id created; do
               [ -n "$id" ] || continue
               since=$created

@@ -108,7 +108,9 @@ Builds and tests a Cargo project on beta and nightly, and on Apple silicon, on a
 schedule rather than on pull requests: neither a compiler change nor a missing
 Mac can block one. It runs `rust-ci.yml`'s two matrices. When a job fails, it
 opens an issue titled `Scheduled tests failed`, or comments on the one that is
-already open. A job GitHub had no Mac for turns the run red but isn't reported.
+already open. A job GitHub had no Mac for turns the run red but isn't a failure:
+it is reported once it hasn't run for three weeks, in an issue titled
+`Scheduled tests get no machine`.
 
 Schedules only run in the repository that declares them, so each repository has
 a caller of its own, with the same build and test inputs as its CI call:

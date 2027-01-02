@@ -206,7 +206,7 @@ jobs:
     with:
       image: ghcr.io/comlineproject/ci-rust:<tag>@sha256:<digest>
       fuzz-dir: core/fuzz
-      targets: '[{"target":"ids_parse","dict":"ids.dict"},{"target":"unverified_oracle"}]'
+      targets: '[{"target":"ids_parse","dict":"ids.dict"},{"target":"waiver_oracle"}]'
       libfuzzer-args: -max_len=1024
       report-path: reports/core.fuzz.json
       publish: true

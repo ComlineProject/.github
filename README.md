@@ -4,6 +4,11 @@ Organization-wide defaults and shared CI for the ComlineProject repositories.
 
 - [`SECURITY.md`](SECURITY.md): the default security policy, shown on every
   repository that has none of its own.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md), the
+  [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and the
+  [bug form](.github/ISSUE_TEMPLATE/bug.yml): the rules for outside contributions,
+  also for every repository that has none of its own. A repository's own file
+  replaces the one here, so it should link to it.
 - [`renovate-config.json`](renovate-config.json): the shared Renovate preset.
 - [`.github/workflows/`](.github/workflows): reusable workflows
   ([`rust-ci.yml`](#rust-ciyml), [`toolchains.yml`](#toolchainsyml),

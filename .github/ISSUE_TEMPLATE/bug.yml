@@ -1,0 +1,31 @@
+name: Bug report
+description: Something in Comline doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Found a vulnerability? Don't report it here: the
+        [security policy](https://github.com/ComlineProject/.github/blob/main/SECURITY.md)
+        says how to do it privately.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead. Include the full error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest schema or code that shows it, and the commands you ran.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or commit you used, and your operating system.
+    validations:
+      required: true

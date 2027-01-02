@@ -71,6 +71,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A release holds what was reviewed and merged, not a commit of some branch.
+      - name: The tag is on the default branch
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq .status || true)"
+          case "$status" in
+            identical | behind) echo "$GITHUB_SHA is on $DEFAULT_BRANCH" ;;
+            *)
+              echo "::error::tag $GITHUB_REF_NAME is not on $DEFAULT_BRANCH: release a commit that was merged"
+              exit 1
+              ;;
+          esac
       # A tag that disagrees with the package would publish a generator that
       # states another version than its release.
       - name: Read the version and toolchain

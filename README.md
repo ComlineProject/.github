@@ -235,6 +235,8 @@ incomplete source archive fails the build. Each file has its checksum beside it
 step unpacks all three, runs the generator, and checks that the manifest matches
 it and that it states the package's version.
 
+On a tag, the build fails if the commit isn't on the repository's default branch.
+
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `package` | string | required | The Cargo package that has the generator's binary. |

@@ -297,3 +297,8 @@ jobs:
     with:
       renovate-config: renovate.json
 ```
+
+## License
+
+MPL-2.0 ([LICENSE](LICENSE)). Calling a workflow from here puts no license on your
+repository.
